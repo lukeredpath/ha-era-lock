@@ -3,7 +3,8 @@
 A thin projection of the controller's discrete activity events (``signal_event``):
 each enriched event is fired as an HA event entity event so automations and the
 activity log can react to the specific thing that happened (an unlock by a named
-credential, a device lock, a failed fingerprint, a hijack/tamper, a door change)
+credential, a device lock, a failed fingerprint, a hijack/tamper, a door change, the battery
+running low)
 rather than only the derived lock state.
 
 Each (de-duplicated) activity is ALSO fired as an ``EVENT_ACTIVITY`` bus event,
@@ -35,7 +36,7 @@ from .events import signal_event
 _LOGGER = logging.getLogger(__name__)
 
 EVENT_TYPES = ["unlock", "lock", "failed_unlock", "tamper", "door", "connectivity",
-               "state_unconfirmed"]
+               "state_unconfirmed", "battery_low"]
 _DEDUPE_MAX = 128
 
 

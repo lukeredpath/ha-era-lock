@@ -12,7 +12,8 @@
               "tamper": "Tamper",
               "door": "Door",
               "connectivity": "Connectivity",
-              "state_unconfirmed": "State not confirmed"
+              "state_unconfirmed": "State not confirmed",
+              "battery_low": "Battery low"
             }
           }
         }
@@ -21,6 +22,9 @@
     "binary_sensor": {
       "connected": {
         "name": "Connection"
+      },
+      "battery_low": {
+        "name": "Battery low"
       }
     },
     "button": {
@@ -91,7 +95,7 @@
         "data": {
           "auto_relock_seconds": "Relock failsafe (seconds, min 60)",
           "door_contact_entity_id": "Door contact sensor (optional)",
-          "wake_heartbeat_seconds": "Idle wake interval (seconds, 0 = off; leave empty for the default: 1 hour with a door sensor, 15 minutes without)"
+          "wake_heartbeat_seconds": "Idle wake interval (seconds, 0 = off; leave empty for the default: 4 hours with a door sensor, 15 minutes without). Every wake costs battery."
         }
       },
       "credentials": {

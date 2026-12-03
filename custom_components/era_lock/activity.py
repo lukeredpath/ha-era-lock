@@ -99,6 +99,9 @@ LOCK_ONLINE = "Lock back online"
 # Reconnect: the state is unknown until the next real event resolves it.
 ONLINE_UNKNOWN = "Lock back online (state unknown)"
 
+# The lock started reporting its low-battery alarm (once per low spell).
+BATTERY_LOW = "Battery low — replace the batteries"
+
 # Startup: the last known state, restored from before the restart (see
 # controller.async_restore). Only a state-row reason, never an activity line —
 # nothing happened at the door.
@@ -126,6 +129,8 @@ def describe(
         return f"Failed {m} attempt" if m else "Failed unlock attempt"
     if etype == "tamper":
         return f"Tamper: {subtype.replace('_', ' ')}" if subtype else "Tamper"
+    if etype == "battery_low":
+        return BATTERY_LOW
     if etype == "door":
         if subtype == "open":
             return "Door opened"
@@ -150,6 +155,8 @@ def icon(etype: str | None, method: str | None = None,
         return "mdi:fingerprint-off" if method == "fingerprint" else "mdi:lock-alert"
     if etype == "tamper":
         return "mdi:alert"
+    if etype == "battery_low":
+        return "mdi:battery-alert"
     if etype == "door":
         return "mdi:door-open" if subtype == "open" else "mdi:door-closed"
     if etype == "connectivity":

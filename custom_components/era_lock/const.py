@@ -45,11 +45,26 @@ DEFAULT_AUTO_RELOCK_SECONDS = 60      # failsafe relock timer (min 60s; device d
 # Idle wake interval (0 = off); battery vs latency. Its job is to flush events
 # the lock buffered while asleep that nothing else prompted a wake for. With a
 # door contact, every entry/exit already forces wakes (open, close, the
-# post-close series), so the heartbeat is only a safety net: 1h. Without one,
-# a buffered credential entry is only seen by the heartbeat: keep 15 min.
+# post-close series), so the heartbeat is only a safety net (an unlock nobody
+# walked through, a fresh battery reading): 4h. Without one, a buffered
+# credential entry is only seen by the heartbeat: keep 15 min. Every heartbeat
+# is a BLE reconnect, and the interval restarts at the lock's last report, so
+# 15 min is ~90 wakes a day.
 DEFAULT_WAKE_HEARTBEAT = 900
-DEFAULT_WAKE_HEARTBEAT_WITH_DOOR = 3600
+DEFAULT_WAKE_HEARTBEAT_WITH_DOOR = 4 * 3600
+MAX_WAKE_HEARTBEAT = 24 * 3600  # the options form's upper bound
+# v0.1.2's settings form made the interval a REQUIRED field prefilled with 900,
+# so saving that form pinned 900 even with a door contact. The 1.2 config-entry
+# migration drops that stored value so the door-aware default applies.
+LEGACY_PINNED_WAKE_HEARTBEAT = 900
 
+# Low battery: the lock reports its dp21 "low_battery" alarm in EVERY DP dump
+# once the battery is low (each wake, and every few seconds while it stays
+# awake). It's a condition, not an event: it sets the "Battery low" binary
+# sensor and writes ONE activity line when it starts. It clears when a battery
+# reading reaches this % (new batteries); a low_battery alarm arriving while the
+# battery is known to be at or above it is ignored as stale.
+BATTERY_LOW_CLEAR_PCT = 50
 
 def default_wake_heartbeat(options) -> int:
     """The idle-wake default for these options (door contact or not)."""

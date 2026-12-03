@@ -303,7 +303,8 @@ class BinarySensorEntity:
 
 
 mod("homeassistant.components.binary_sensor", BinarySensorEntity=BinarySensorEntity,
-    BinarySensorDeviceClass=types.SimpleNamespace(CONNECTIVITY="connectivity"))
+    BinarySensorDeviceClass=types.SimpleNamespace(CONNECTIVITY="connectivity",
+                                                 BATTERY="battery"))
 mod("homeassistant.helpers.update_coordinator", CoordinatorEntity=CoordinatorEntity)
 
 

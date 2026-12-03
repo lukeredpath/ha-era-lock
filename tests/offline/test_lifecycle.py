@@ -200,6 +200,7 @@ class FakeEntry:
         self.domain = "era_lock"
         self.title = "ERA Protect Lock"
         self.version = 1
+        self.minor_version = 2
         self.state = "loaded"
         self.data = {"era": {"refresh_token": "RT-SECRET", "email": "me@example.invalid"},
                      "session": dict(SESSION0), "service_config": dict(SERVICE),
@@ -234,8 +235,10 @@ class FakeConfigEntries:
     async def async_forward_entry_setups(self, entry, platforms):
         self.forwarded.append(list(platforms))
 
-    def async_update_entry(self, entry, data=None, options=None):
+    def async_update_entry(self, entry, data=None, options=None, minor_version=None):
         changed = False
+        if minor_version is not None and minor_version != entry.minor_version:
+            entry.minor_version, changed = minor_version, True
         if data is not None and data != entry.data:
             entry.data, changed = data, True
         if options is not None and options != entry.options:
@@ -617,8 +620,8 @@ def t_wake_hygiene():
 
 
 def t_heartbeat():
-    check("heartbeat default: 1h with a door contact, 15min without, explicit wins",
-          const.wake_heartbeat({"door_contact_entity_id": "binary_sensor.d"}) == 3600
+    check("heartbeat default: 4h with a door contact, 15min without, explicit wins",
+          const.wake_heartbeat({"door_contact_entity_id": "binary_sensor.d"}) == 4 * 3600
           and const.wake_heartbeat({}) == 900
           and const.wake_heartbeat({"door_contact_entity_id": "x",
                                     "wake_heartbeat_seconds": 600}) == 600
@@ -626,7 +629,7 @@ def t_heartbeat():
     hass, entry, out = setup(entry=FakeEntry(options={
         "door_contact_entity_id": "binary_sensor.door"}))
     check("heartbeat: setup uses the door-aware default",
-          entry.runtime_data.wake.heartbeat_s == 3600)
+          entry.runtime_data.wake.heartbeat_s == 4 * 3600)
     wm, lst = H.make_wake()
     wm._heartbeat_s = 900
     t0 = CLOCK.now
@@ -636,6 +639,110 @@ def t_heartbeat():
     got = [round((w - t0) / 60) for w in lst.wakes]
     check("heartbeat: a silent lock is woken once per interval, not every tick",
           got == [15, 30], got)
+
+
+def t_heartbeat_migration():
+    def migrate(options, minor=1):
+        entry = FakeEntry(options=dict(options))
+        entry.minor_version = minor
+        hass = make_hass()
+        ok = asyncio.run(init.async_migrate_entry(hass, entry))
+        return ok, entry
+
+    ok, entry = migrate({"door_contact_entity_id": "binary_sensor.door",
+                         "wake_heartbeat_seconds": 900, "auto_relock_seconds": 60})
+    check("migration 1.1->1.2: the 900s heartbeat v0.1.2 pinned is dropped",
+          ok and entry.minor_version == 2
+          and "wake_heartbeat_seconds" not in entry.options
+          and entry.options.get("auto_relock_seconds") == 60
+          and const.wake_heartbeat(entry.options) == 4 * 3600, entry.options)
+    ok, entry = migrate({"wake_heartbeat_seconds": 600})
+    check("migration 1.1->1.2: any other explicit heartbeat is kept",
+          ok and entry.minor_version == 2
+          and entry.options == {"wake_heartbeat_seconds": 600})
+    ok, entry = migrate({"wake_heartbeat_seconds": 900}, minor=2)
+    check("migration: an entry already at 1.2 keeps a 900s chosen since",
+          ok and entry.options == {"wake_heartbeat_seconds": 900})
+    entry = FakeEntry()
+    entry.version = 2
+    check("migration: an entry from a newer major version is refused",
+          asyncio.run(init.async_migrate_entry(make_hass(), entry)) is False)
+    cf = _load_config_flow()
+    check("config flow: new entries are created at 1.2 (no migration needed)",
+          cf.EraLockConfigFlow.VERSION == 1 and cf.EraLockConfigFlow.MINOR_VERSION == 2)
+
+
+def t_battery_low():
+    events_mod = H.events
+    hass, entry, out = setup(entry=FakeEntry(options={
+        "door_contact_entity_id": "binary_sensor.door"}))
+    c = entry.runtime_data
+    client = FAKE_CLIENTS[-1]
+    seen = []
+    H.async_dispatcher_connect(hass, events_mod.signal_event("E1"), seen.append)
+    sen = H.bs_mod.EraBatteryLowSensor(c, entry)
+    check("battery low sensor: off before any alarm",
+          sen.available and sen.is_on is False)
+
+    def dump(level, alarm="low_battery"):
+        now = int(CLOCK.now)
+        dps = {"8": level}
+        if alarm is not None:
+            dps["21"] = alarm
+        client.deliver({"protocol": 4, "t": now, "data": {
+            "cid": "CID1", "dps": dps, "t": {k: now for k in dps}}})
+
+    calls0 = c.listener_calls
+    for _ in range(6):  # a wake's dump, then repeats every ~8s while awake
+        dump(16)
+        CLOCK.advance(8)
+    types_ = [e["type"] for e in seen]
+    check("battery low: a repeated low_battery alarm logs ONE line, no tamper",
+          types_ == ["battery_low"], types_)
+    check("battery low: the line reads as a battery warning",
+          seen and seen[0]["message"] == H.activity.BATTERY_LOW, seen[:1])
+    check("battery low: sensor on, entities notified",
+          sen.is_on is True and c.listener_calls > calls0)
+    check("battery low: in diagnostics",
+          c.controller.diagnostics()["battery_low"] is True)
+    H.flush_store()
+    check("battery low: persisted", H.STORE_DISK["era_lock.E1"].get("battery_low") is True)
+
+    # Restart: the flag survives, so the first dump after it logs nothing.
+    hass, entry, out = setup(entry=FakeEntry(options={
+        "door_contact_entity_id": "binary_sensor.door"}),
+        stored=dict(H.STORE_DISK["era_lock.E1"]))
+    c = entry.runtime_data
+    client = FAKE_CLIENTS[-1]
+    seen.clear()
+    H.async_dispatcher_connect(hass, events_mod.signal_event("E1"), seen.append)
+    sen = H.bs_mod.EraBatteryLowSensor(c, entry)
+    dump(15)
+    check("battery low: restored after restart, not logged again",
+          sen.is_on is True and seen == [], seen)
+
+    # New batteries: a healthy reading clears it; a stale alarm alongside a
+    # healthy reading is ignored.
+    CLOCK.advance(60)
+    dump(100, alarm=None)
+    check("battery low: a reading >= BATTERY_LOW_CLEAR_PCT clears it, silently",
+          sen.is_on is False and seen == [], seen)
+    CLOCK.advance(60)
+    dump(98)
+    check("battery low: an alarm while the battery reads healthy is ignored",
+          sen.is_on is False and seen == [], seen)
+    # Runs low again later: a new spell, a new (single) line.
+    CLOCK.advance(60)
+    dump(19)
+    dump(19)
+    check("battery low: the next low spell logs once more",
+          sen.is_on is True and [e["type"] for e in seen] == ["battery_low"],
+          [e["type"] for e in seen])
+    # Other dp21 alarms still go through as before.
+    seen.clear()
+    dump(19, alarm="key_in")
+    check("battery low: other dp21 alarms are still tamper lines",
+          [(e["type"], e["subtype"]) for e in seen] == [("tamper", "key_in")], seen)
 
 
 def t_battery_sensor():
@@ -957,7 +1064,8 @@ def t_setup_restores_state():
 ALL_TESTS = [t_setup_connected, t_setup_stale_session_persisted, t_setup_auth_failed,
              t_setup_transport_not_ready, t_runtime_auth_failure,
              t_runtime_transport_failure, t_update_listener_rules, t_shutdown,
-             t_wake_hygiene, t_heartbeat, t_battery_sensor, t_diagnostics_redaction,
+             t_wake_hygiene, t_heartbeat, t_heartbeat_migration, t_battery_low,
+             t_battery_sensor, t_diagnostics_redaction,
              t_close_series, t_hold_resync_coalesces, t_hold_dp11_only_flush,
              t_hold_reopen_and_mark_locked, t_lock_entity_snapshot, t_reauth_flow,
              t_setup_restores_state]

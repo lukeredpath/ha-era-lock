@@ -44,6 +44,7 @@ from . import activity
 from .attribution import actor as attr_actor
 from .attribution import as_int, lookup
 from .const import (
+    BATTERY_LOW_CLEAR_PCT,
     CONF_AUTO_RELOCK_SECONDS,
     CONF_CREDENTIALS,
     CONF_DOOR_CONTACT_ENTITY_ID,
@@ -293,6 +294,9 @@ class EraController:
         # True while the current state is the one restored at startup (cleared
         # by the first transition / reconnect that replaces it).
         self._restored: bool = False
+        # The lock is reporting its low-battery alarm (see BATTERY_LOW_CLEAR_PCT
+        # and _on_battery_low). Persisted, so a restart doesn't log it again.
+        self._battery_low: bool = False
         # -- subscriptions ----------------------------------------------------
         self._unsub_raw = None
         self._unsub_door = None
@@ -301,6 +305,11 @@ class EraController:
     def online(self) -> bool:
         """The hub's view of the lock's link (True = awake or asleep/nearby)."""
         return self._online
+
+    @property
+    def battery_low(self) -> bool:
+        """The lock is reporting its low-battery alarm (new batteries clear it)."""
+        return self._battery_low
 
     @property
     def available(self) -> bool:
@@ -331,6 +340,7 @@ class EraController:
             "restored": self._restored,
             "online": self._online,
             "auth_error": self._auth_error,
+            "battery_low": self._battery_low,
             "last_method": self._last_method,
             "door_hold": None if hold is None else {
                 "open_t": hold.open_t, "closed_t": hold.closed_t,
@@ -412,6 +422,7 @@ class EraController:
             if (isinstance(v, (int, float)) and not isinstance(v, bool)
                     and 0 < v <= now + RESTORE_MAX_FUTURE_S):
                 setattr(self, attr, float(v))
+        self._battery_low = data.get("battery_low") is True
         state = data.get("state")
         if state not in (LOCKED, UNLOCKED):
             return
@@ -449,6 +460,7 @@ class EraController:
             "last_user": self._last_user,
             "last_device_dt": self._last_device_dt,
             "infer_t": self._infer_t,
+            "battery_low": self._battery_low,
         }
 
     @callback
@@ -821,6 +833,10 @@ class EraController:
             setter = getattr(self.coordinator, "async_set_battery", None)
             if setter is not None:
                 setter(ev.value)
+            self._on_battery_level(ev.value)
+            return
+        if ev.type == "battery_low":
+            self._on_battery_low(ev)
             return
         if ev.type in ("state_report", "unlock"):
             self._on_push_state(ev)
@@ -829,6 +845,47 @@ class EraController:
             # own root context (no HA user).
             cause = Context()
             self._emit_event(ev.type, ev, cause_ctx_id=cause.id, user_id=None)
+
+    # -- low battery ------------------------------------------------------------
+    def _battery_level(self) -> int | None:
+        v = getattr(self.coordinator, "battery", None)
+        return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+    @callback
+    def _on_battery_low(self, ev: LockEvent) -> None:
+        """The lock's dp21 low_battery alarm. It repeats in every DP dump (each
+        wake, and every few seconds while the lock stays awake) for as long as
+        the battery is low, so only its START is news: one activity line, and
+        the Battery low sensor turns on. Repeats are dropped. An alarm while
+        the last reading says the battery is healthy is a stale one (e.g.
+        replayed after a battery change) and is ignored."""
+        if self._battery_low:
+            return
+        level = self._battery_level()
+        if level is not None and level >= BATTERY_LOW_CLEAR_PCT:
+            _LOGGER.debug("low_battery alarm ignored: battery reads %s%%", level)
+            return
+        self._battery_low = True
+        _LOGGER.debug("battery low (lock alarm)")
+        self._emit_event("battery_low", ev, cause_ctx_id=Context().id, user_id=None)
+        self._battery_low_changed()
+
+    @callback
+    def _on_battery_level(self, value) -> None:
+        """A battery reading at or above BATTERY_LOW_CLEAR_PCT ends a low spell
+        (new batteries). Silent: the battery sensor's own jump says it."""
+        if (self._battery_low and isinstance(value, int)
+                and value >= BATTERY_LOW_CLEAR_PCT):
+            self._battery_low = False
+            _LOGGER.debug("battery low cleared (reads %s%%)", value)
+            self._battery_low_changed()
+
+    @callback
+    def _battery_low_changed(self) -> None:
+        self._schedule_save()
+        notify = getattr(self.coordinator, "async_update_listeners", None)
+        if notify is not None:
+            notify()  # the Battery low binary sensor
 
     @callback
     def _set_online(self, online: bool) -> None:

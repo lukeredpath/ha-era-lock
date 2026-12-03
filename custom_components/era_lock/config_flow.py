@@ -53,6 +53,7 @@ from .const import (
     CREDENTIAL_METHODS,
     DEFAULT_AUTO_RELOCK_SECONDS,
     DOMAIN,
+    MAX_WAKE_HEARTBEAT,
 )
 from .eralock.era import EraAuthError, EraConnectionError, EraError
 from .eralock.local import LocalLock
@@ -157,6 +158,9 @@ class EraLockConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle the ERA Protect Lock config + reauth flow."""
 
     VERSION = 1
+    # 1.2: drops the wake heartbeat v0.1.2 pinned at 900s (see
+    # __init__.async_migrate_entry).
+    MINOR_VERSION = 2
 
     @staticmethod
     @callback
@@ -315,7 +319,7 @@ class EraLockOptionsFlow(OptionsFlow):
                 CONF_WAKE_HEARTBEAT,
                 description={"suggested_value": o.get(CONF_WAKE_HEARTBEAT)},
             ): NumberSelector(NumberSelectorConfig(
-                min=0, max=3600, step=60, mode=NumberSelectorMode.BOX,
+                min=0, max=MAX_WAKE_HEARTBEAT, step=60, mode=NumberSelectorMode.BOX,
                 unit_of_measurement="s")),
         })
         return self.async_show_form(step_id="settings", data_schema=schema)

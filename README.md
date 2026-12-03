@@ -60,7 +60,7 @@ Wi-Fi hub and fronted by ERA's cloud. Installable via [HACS](https://hacs.xyz/).
     are linked to (shown as caused by) that line, and it records whether each
     state was **device-confirmed or inferred**.
 - **`event`** — **Activity**: a discrete event per unlock/lock/failed
-  unlock/tamper/door/connectivity/state-unconfirmed (`event_type` +
+  unlock/tamper/door/connectivity/state-unconfirmed/battery-low (`event_type` +
   `method`/`credential_id`/`user`/`label`/`description` attributes) for
   automations.
 - **`sensor`** — battery %, from the lock's own report each time it wakes
@@ -68,6 +68,11 @@ Wi-Fi hub and fronted by ERA's cloud. Installable via [HACS](https://hacs.xyz/).
   configured — so it works without a hub IP too.
 - **`binary_sensor`** — **Connection**: whether the hub reports the lock
   reachable.
+- **`binary_sensor`** — **Battery low**: on while the lock reports its
+  low-battery alarm. The lock repeats that alarm in every report while the
+  battery is low, so the activity log gets **one** *Battery low — replace the
+  batteries* line when it starts, not one per report. New batteries (a reading
+  of 50% or more) turn it off.
 - **`button`** — **Mark as locked**: tell Home Assistant the door is locked
   (e.g. after a lock-up it didn't report). It actuates nothing; the state is
   shown as locked (inferred), credited to you ("Marked as locked in Home
@@ -83,11 +88,14 @@ when woken, and every wake costs battery. The integration wakes it at moments
 that matter: after Home Assistant starts (to flush anything that happened
 while it was down), after an unlock (to catch the auto-lock), on door open/close and the
 short post-close series above, and on an **idle heartbeat** — by default every
-**1 hour with a door-contact sensor** (door events already cover entries and
-exits) or every **15 minutes without one**. Leave the *Idle wake interval*
-option empty to use that default; a value you've saved explicitly is kept
-(installs upgraded from 0.1.2 that saved the settings form have 900s stored —
-clear the field to get the new default).
+**4 hours with a door-contact sensor** (door events already cover entries and
+exits, so the heartbeat is only a safety net) or every **15 minutes without
+one**. The heartbeat counts from the lock's last report, so 15 minutes is
+roughly 90 wakes a day: if you can, add a door contact. Leave the *Idle wake
+interval* option empty to use the default (up to 24 hours can be set); a value
+you've saved explicitly is kept. Installs upgraded from 0.1.2 that saved the
+settings form had 900s pinned there; 0.1.5 clears that stored 900 once, on
+upgrade, so the default applies.
 
 ### Sign-in lifecycle
 

@@ -606,7 +606,19 @@ class EraMqttListener:
                 type="unlock", dt=unlock_dt, fresh=fresh, source="device",
                 method=method, who=who, cred=cred_id))
 
-        # dp21 = alarm_lock enum (wrong_finger + other alarms); dp22 = hijack.
+        # dp8 = battery %, reported with the lock's DP dump on a wake: feeds the
+        # battery sensor without a LAN poll. Emitted before the alarms so a
+        # low_battery alarm in the same dump is weighed against this reading.
+        if "8" in dps:
+            battery = _battery_value(dps["8"])
+            if battery is not None:
+                self._emit(LockEvent(type="battery", value=battery,
+                                     dt=tmap.get("8", frame_t), source="device"))
+
+        # dp21 = alarm_lock enum (wrong_finger, low_battery, other alarms);
+        # dp22 = hijack. low_battery is a CONDITION the lock repeats in every DP
+        # dump while the battery is low, so it's its own event type (the
+        # controller reports it once), not a tamper.
         if "21" in dps:
             val = _alarm_value(dps["21"])
             if val not in (None, "", 0):
@@ -617,6 +629,9 @@ class EraMqttListener:
                     self._emit(LockEvent(
                         type="failed_unlock", method="fingerprint", dt=dt,
                         fresh=fresh, source="device"))
+                elif val == "low_battery":
+                    self._emit(LockEvent(
+                        type="battery_low", dt=dt, fresh=fresh, source="device"))
                 else:
                     self._emit(LockEvent(
                         type="tamper", subtype=str(val), dt=dt, fresh=fresh,
@@ -628,14 +643,6 @@ class EraMqttListener:
             self._emit(LockEvent(
                 type="tamper", subtype="hijack", dt=dt, fresh=fresh,
                 source="device"))
-
-        # dp8 = battery %, reported with the lock's DP dump on a wake: feeds the
-        # battery sensor without a LAN poll.
-        if "8" in dps:
-            battery = _battery_value(dps["8"])
-            if battery is not None:
-                self._emit(LockEvent(type="battery", value=battery,
-                                     dt=tmap.get("8", frame_t), source="device"))
 
     # -- link state (hub's view of the BLE lock) -------------------------------
     def _handle_presence(self, data: dict, frame_t) -> None:

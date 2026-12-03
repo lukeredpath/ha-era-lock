@@ -34,7 +34,9 @@ from .const import (
     CONF_SECRETS,
     CONF_SERVICE_CONFIG,
     CONF_SESSION,
+    CONF_WAKE_HEARTBEAT,
     DOMAIN,
+    LEGACY_PINNED_WAKE_HEARTBEAT,
     PLATFORMS,
     STARTUP_CONNECT_TIMEOUT_S,
     wake_heartbeat,
@@ -50,6 +52,26 @@ from .wake import EraWakeManager
 _LOGGER = logging.getLogger(__name__)
 
 type EraConfigEntry = ConfigEntry[EraLockCoordinator]
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: EraConfigEntry) -> bool:
+    """1.1 -> 1.2: drop a wake heartbeat stored as exactly 900s. v0.1.2's
+    settings form made the interval a required field prefilled with 900, so
+    saving that form pinned it and the door-aware default (const.
+    default_wake_heartbeat) never applied: ~90 battery-costly wakes a day with
+    a door contact. Without one, 900s is the default anyway, so dropping it
+    changes nothing there."""
+    if entry.version > 1:
+        return False  # from a newer version: refuse rather than guess
+    if entry.version == 1 and entry.minor_version < 2:
+        options = dict(entry.options)
+        if options.get(CONF_WAKE_HEARTBEAT) == LEGACY_PINNED_WAKE_HEARTBEAT:
+            options.pop(CONF_WAKE_HEARTBEAT)
+            _LOGGER.info("ERA: cleared the idle wake interval pinned at 900s by "
+                         "an older version; the default now applies")
+        hass.config_entries.async_update_entry(
+            entry, options=options, minor_version=2)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: EraConfigEntry) -> bool:
